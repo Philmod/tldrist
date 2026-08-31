@@ -1,7 +1,7 @@
 """Unit tests for services."""
 
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -9,6 +9,7 @@ from tldrist.clients.article import Article
 from tldrist.clients.gemini import GeminiClient
 from tldrist.services.summarizer import SummarizerService, ProcessedArticle
 from tldrist.services.digest import DigestService
+from tldrist.services.podcast import PodcastService
 
 
 class TestSummarizerService:
@@ -178,3 +179,41 @@ class TestDigestService:
 
         assert "Listen to This Week's Digest" in html
         assert "https://storage.example.com/podcast.mp3" in html
+
+
+class TestPodcastService:
+    """Tests for PodcastService."""
+
+    @pytest.fixture
+    def mock_gemini(self) -> MagicMock:
+        """Create a mock Gemini client."""
+        client = MagicMock(spec=GeminiClient)
+        client.generate_content = AsyncMock(return_value="[ALEX]: Hi\n[SAM]: Hello")
+        return client
+
+    async def test_generate_script_output_cap_has_headroom(
+        self, mock_gemini: MagicMock
+    ) -> None:
+        """Regression test for the 2026-08-28 digest: the script hit a 4096-token
+        cap and the podcast was dropped. The model overshoots the requested word
+        count (~2x), so the cap needs generous headroom."""
+        service = PodcastService(mock_gemini)
+        articles = [
+            ProcessedArticle(
+                task_id="1",
+                url="https://example.com/1",
+                title="Article One",
+                summary="Summary of article one.",
+                processed_at=datetime.now(timezone.utc),
+            ),
+        ]
+
+        with patch(
+            "tldrist.services.podcast.get_settings",
+            return_value=MagicMock(podcast_word_min=800, podcast_word_max=1200),
+        ):
+            script = await service.generate_script(articles)
+
+        assert script == "[ALEX]: Hi\n[SAM]: Hello"
+        call_kwargs = mock_gemini.generate_content.call_args.kwargs
+        assert call_kwargs["max_output_tokens"] == 16384

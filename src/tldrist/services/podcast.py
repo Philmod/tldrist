@@ -68,10 +68,13 @@ class PodcastService:
             podcast_minutes_max=settings.podcast_word_max // 100,
         )
 
+        # The model regularly overshoots the requested word count (~2x), and a
+        # truncated response now raises instead of shipping a cut-off script,
+        # so the cap needs generous headroom over the prompt's word budget.
         script = await self._gemini.generate_content(
             prompt,
             temperature=0.7,
-            max_output_tokens=4096,
+            max_output_tokens=16384,
         )
         logger.info("Podcast script generated", script_length=len(script))
         return script
