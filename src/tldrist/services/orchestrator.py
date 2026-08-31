@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from tldrist.clients.article import ArticleFetcher, FetchError, is_arxiv_url
+from tldrist.clients.article import ArticleFetcher, FetchError, PdfContent, is_arxiv_url
 from tldrist.clients.gemini import ArticleSummary, GeminiClient
 from tldrist.clients.gmail import GmailClient
 from tldrist.clients.storage import ImageStorage
@@ -286,13 +286,15 @@ class Orchestrator:
             return await self._process_arxiv_task(task)
 
         try:
-            article = await self._fetcher.fetch(task.url)
+            fetched = await self._fetcher.fetch(task.url)
         except FetchError as e:
             logger.warning("Failed to fetch article", task_id=task.id, url=task.url, reason=e.reason)
             return FailedArticle(url=task.url, reason=e.reason, task_id=task.id, permanent=True)
 
         try:
-            return await self._summarizer.summarize(task.id, article)
+            if isinstance(fetched, PdfContent):
+                return await self._summarizer.summarize_pdf(task.id, fetched)
+            return await self._summarizer.summarize(task.id, fetched)
         except Exception as e:
             logger.warning("Failed to summarize article", task_id=task.id, url=task.url, error=str(e))
             return FailedArticle(url=task.url, reason=f"summarization failed: {e}", task_id=task.id)
@@ -313,7 +315,7 @@ class Orchestrator:
             return FailedArticle(url=task.url, reason=e.reason, task_id=task.id, permanent=True)
 
         try:
-            return await self._summarizer.summarize_arxiv(task.id, arxiv_content)
+            return await self._summarizer.summarize_pdf(task.id, arxiv_content)
         except Exception as e:
             logger.warning("Failed to summarize arXiv paper", task_id=task.id, url=task.url, error=str(e))
             return FailedArticle(url=task.url, reason=f"summarization failed: {e}", task_id=task.id)

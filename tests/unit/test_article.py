@@ -1,11 +1,21 @@
 """Unit tests for Article fetcher."""
 
+import fitz  # PyMuPDF
 import httpx
 import pytest
 import respx
 from httpx import Response
 
-from tldrist.clients.article import Article, ArticleFetcher, FetchError
+from tldrist.clients.article import Article, ArticleFetcher, FetchError, PdfContent
+
+
+def _make_pdf_bytes(title: str | None = None) -> bytes:
+    """Build a minimal in-memory PDF, optionally with a metadata title."""
+    doc = fitz.open()
+    doc.new_page()
+    if title is not None:
+        doc.set_metadata({"title": title})
+    return doc.tobytes()
 
 
 class TestArticle:
@@ -99,6 +109,40 @@ class TestArticleFetcher:
 
         with pytest.raises(FetchError, match="timeout"):
             await fetcher.fetch("https://example.com/slow")
+        await fetcher.close()
+
+    @respx.mock
+    async def test_fetch_pdf_returns_pdf_content(self, fetcher: ArticleFetcher) -> None:
+        """A URL serving application/pdf should yield PdfContent, not go down
+        the HTML path (which used to fail with 'content extraction failed')."""
+        pdf_bytes = _make_pdf_bytes(title="Claude Shannon's Cycles")
+        respx.get("https://cs.example.edu/papers/claude-cycles.pdf").mock(
+            return_value=Response(
+                200, content=pdf_bytes, headers={"content-type": "application/pdf"}
+            )
+        )
+
+        result = await fetcher.fetch("https://cs.example.edu/papers/claude-cycles.pdf")
+
+        assert isinstance(result, PdfContent)
+        assert result.title == "Claude Shannon's Cycles"
+        assert result.pdf_bytes == pdf_bytes
+        await fetcher.close()
+
+    @respx.mock
+    async def test_fetch_pdf_title_falls_back_to_filename(self, fetcher: ArticleFetcher) -> None:
+        """A PDF without a metadata title should be titled after its filename."""
+        pdf_bytes = _make_pdf_bytes(title=None)
+        respx.get("https://proceedings.example.org/2024/0890.pdf").mock(
+            return_value=Response(
+                200, content=pdf_bytes, headers={"content-type": "application/pdf"}
+            )
+        )
+
+        result = await fetcher.fetch("https://proceedings.example.org/2024/0890.pdf")
+
+        assert isinstance(result, PdfContent)
+        assert result.title == "0890.pdf"
         await fetcher.close()
 
     @respx.mock

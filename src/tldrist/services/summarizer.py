@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 import fitz  # PyMuPDF
 
-from tldrist.clients.article import Article, ArxivContent
+from tldrist.clients.article import Article, PdfContent
 from tldrist.clients.gemini import FigureInfo, GeminiClient
 from tldrist.utils.logging import get_logger
 
@@ -57,24 +57,24 @@ class SummarizerService:
             processed_at=datetime.now(UTC),
         )
 
-    async def summarize_arxiv(
-        self, task_id: str, arxiv_content: ArxivContent
+    async def summarize_pdf(
+        self, task_id: str, pdf_content: PdfContent
     ) -> ProcessedArticle:
-        """Generate a summary for an arXiv paper.
+        """Generate a summary for a PDF document (arXiv paper or any other PDF).
 
         Args:
-            task_id: The Todoist task ID associated with this paper.
-            arxiv_content: The fetched arXiv paper content.
+            task_id: The Todoist task ID associated with this document.
+            pdf_content: The fetched PDF content.
 
         Returns:
             A ProcessedArticle with the generated summary and optional figure.
         """
-        logger.info("Processing arXiv paper", task_id=task_id, url=arxiv_content.url)
+        logger.info("Processing PDF", task_id=task_id, url=pdf_content.url)
 
         # Generate the summary using PDF
         summary = await self._gemini.summarize_pdf(
-            title=arxiv_content.title,
-            pdf_bytes=arxiv_content.pdf_bytes,
+            title=pdf_content.title,
+            pdf_bytes=pdf_content.pdf_bytes,
         )
 
         # Try to extract the most important figure
@@ -83,10 +83,10 @@ class SummarizerService:
         image_caption = None
 
         try:
-            figure_info = await self._gemini.identify_important_figure(arxiv_content.pdf_bytes)
+            figure_info = await self._gemini.identify_important_figure(pdf_content.pdf_bytes)
             if figure_info and figure_info.page_number is not None:
                 image_data, image_mime_type = self._extract_figure_image(
-                    arxiv_content.pdf_bytes, figure_info
+                    pdf_content.pdf_bytes, figure_info
                 )
                 if image_data and figure_info.description:
                     image_caption = figure_info.description
@@ -105,8 +105,8 @@ class SummarizerService:
 
         return ProcessedArticle(
             task_id=task_id,
-            url=arxiv_content.url,
-            title=arxiv_content.title,
+            url=pdf_content.url,
+            title=pdf_content.title,
             summary=summary,
             processed_at=datetime.now(UTC),
             image_data=image_data,

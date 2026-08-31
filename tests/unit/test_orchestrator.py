@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from tldrist.clients.article import FetchError
+from tldrist.clients.article import FetchError, PdfContent
 from tldrist.clients.todoist import TodoistTask
 from tldrist.models import FailedArticle
 from tldrist.services.orchestrator import Orchestrator
@@ -26,27 +26,25 @@ def _make_processed(task_id: str, url: str) -> ProcessedArticle:
     )
 
 
+@pytest.fixture
+def orchestrator() -> Orchestrator:
+    todoist = MagicMock()
+    todoist.get_tasks = AsyncMock(return_value=[])
+    todoist.get_comments = AsyncMock(return_value=[])
+    todoist.add_comment = AsyncMock()
+    return Orchestrator(
+        todoist_client=todoist,
+        article_fetcher=MagicMock(),
+        gemini_client=MagicMock(),
+        gmail_client=MagicMock(),
+        recipient_email="test@example.com",
+        todoist_project_id="project-1",
+        podcast_enabled=False,
+    )
+
+
 class TestOrchestratorMaxLimit:
     """Tests that max applies to successful results, not input."""
-
-    @pytest.fixture
-    def orchestrator(self) -> Orchestrator:
-        todoist = MagicMock()
-        todoist.get_tasks = AsyncMock(return_value=[])
-        todoist.get_comments = AsyncMock(return_value=[])
-        todoist.add_comment = AsyncMock()
-        fetcher = MagicMock()
-        gemini = MagicMock()
-        gmail = MagicMock()
-        return Orchestrator(
-            todoist_client=todoist,
-            article_fetcher=fetcher,
-            gemini_client=gemini,
-            gmail_client=gmail,
-            recipient_email="test@example.com",
-            todoist_project_id="project-1",
-            podcast_enabled=False,
-        )
 
     async def test_max_applies_to_results_not_input(self, orchestrator: Orchestrator) -> None:
         """max=1 should process all 3 tasks but only include 1 successful article."""
@@ -87,25 +85,6 @@ class TestOrchestratorMaxLimit:
 
 class TestOrchestratorFailedArticles:
     """Tests that failed articles are collected and passed to compose_digest."""
-
-    @pytest.fixture
-    def orchestrator(self) -> Orchestrator:
-        todoist = MagicMock()
-        todoist.get_tasks = AsyncMock(return_value=[])
-        todoist.get_comments = AsyncMock(return_value=[])
-        todoist.add_comment = AsyncMock()
-        fetcher = MagicMock()
-        gemini = MagicMock()
-        gmail = MagicMock()
-        return Orchestrator(
-            todoist_client=todoist,
-            article_fetcher=fetcher,
-            gemini_client=gemini,
-            gmail_client=gmail,
-            recipient_email="test@example.com",
-            todoist_project_id="project-1",
-            podcast_enabled=False,
-        )
 
     async def test_all_articles_fail_collects_reasons(self, orchestrator: Orchestrator) -> None:
         """When all articles fail, result should reflect failures and skip email."""
@@ -202,25 +181,6 @@ class TestOrchestratorFailedArticles:
 
 class TestOrchestratorFailureComments:
     """Tests that failure comments are added and previously failed tasks are skipped."""
-
-    @pytest.fixture
-    def orchestrator(self) -> Orchestrator:
-        todoist = MagicMock()
-        todoist.get_tasks = AsyncMock(return_value=[])
-        todoist.get_comments = AsyncMock(return_value=[])
-        todoist.add_comment = AsyncMock()
-        fetcher = MagicMock()
-        gemini = MagicMock()
-        gmail = MagicMock()
-        return Orchestrator(
-            todoist_client=todoist,
-            article_fetcher=fetcher,
-            gemini_client=gemini,
-            gmail_client=gmail,
-            recipient_email="test@example.com",
-            todoist_project_id="project-1",
-            podcast_enabled=False,
-        )
 
     async def test_previously_failed_tasks_are_skipped(
         self, orchestrator: Orchestrator
@@ -353,3 +313,29 @@ class TestOrchestratorFailureComments:
         result = await orchestrator.run(dry_run=True)
 
         assert result.articles_processed == 1
+
+
+class TestOrchestratorPdfRouting:
+    """Tests that directly-linked PDFs are routed to PDF summarization."""
+
+    async def test_pdf_content_routes_to_pdf_summarizer(self, orchestrator: Orchestrator) -> None:
+        """A non-arXiv URL that serves a PDF should be summarized as a PDF,
+        not fed to the HTML article summarizer."""
+        task = _make_task("1", "https://cs.example.edu/papers/claude-cycles.pdf")
+        pdf = PdfContent(
+            url=task.url or "",
+            pdf_url=task.url or "",
+            title="Paper",
+            pdf_bytes=b"%PDF-fake",
+        )
+        orchestrator._fetcher.fetch = AsyncMock(return_value=pdf)
+        orchestrator._summarizer.summarize_pdf = AsyncMock(
+            return_value=_make_processed("1", task.url or "")
+        )
+        orchestrator._summarizer.summarize = AsyncMock()
+
+        result = await orchestrator._process_task(task)
+
+        assert isinstance(result, ProcessedArticle)
+        orchestrator._summarizer.summarize_pdf.assert_awaited_once_with("1", pdf)
+        orchestrator._summarizer.summarize.assert_not_called()

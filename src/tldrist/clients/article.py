@@ -2,7 +2,9 @@
 
 import re
 from dataclasses import dataclass
+from urllib.parse import unquote, urlparse
 
+import fitz  # PyMuPDF
 import httpx
 import trafilatura
 from readability import Document
@@ -53,8 +55,8 @@ def arxiv_url_to_pdf_url(url: str) -> str:
 
 
 @dataclass
-class ArxivContent:
-    """Represents fetched arXiv paper content."""
+class PdfContent:
+    """Represents fetched PDF content (arXiv paper or any directly-linked PDF)."""
 
     url: str
     pdf_url: str
@@ -104,23 +106,27 @@ class ArticleFetcher:
     async def __aexit__(self, *args: object) -> None:
         await self.close()
 
-    async def fetch(self, url: str) -> Article:
+    async def fetch(self, url: str) -> Article | PdfContent:
         """Fetch and extract content from a URL.
 
         Args:
             url: The URL to fetch.
 
         Returns:
-            An Article object if extraction succeeds.
+            An Article object if HTML extraction succeeds, or a PdfContent
+            object when the URL serves a PDF directly.
 
         Raises:
             FetchError: If the article cannot be fetched or content extraction fails.
         """
         logger.info("Fetching article", url=url)
 
-        html = await self._fetch_html(url)
+        response = await self._get(url)
 
-        article = self._extract_content(url, html)
+        if "application/pdf" in response.headers.get("content-type", ""):
+            return self._pdf_content(url, response.content)
+
+        article = self._extract_content(url, response.text)
         if article and article.is_valid:
             logger.info(
                 "Article extracted",
@@ -133,8 +139,8 @@ class ArticleFetcher:
         logger.warning("Article extraction failed or content too short", url=url)
         raise FetchError("content extraction failed")
 
-    async def _fetch_html(self, url: str) -> str:
-        """Fetch HTML content from a URL.
+    async def _get(self, url: str) -> httpx.Response:
+        """Fetch a URL, mapping HTTP errors to FetchError.
 
         Raises:
             FetchError: If the HTTP request fails.
@@ -142,7 +148,7 @@ class ArticleFetcher:
         try:
             response = await self._client.get(url)
             response.raise_for_status()
-            return response.text
+            return response
         except httpx.HTTPStatusError as e:
             logger.warning("HTTP error fetching URL", url=url, status=e.response.status_code)
             raise FetchError(f"HTTP {e.response.status_code}") from e
@@ -152,6 +158,25 @@ class ArticleFetcher:
         except httpx.RequestError as e:
             logger.warning("Request error fetching URL", url=url, error=str(e))
             raise FetchError(f"request error: {e}") from e
+
+    def _pdf_content(self, url: str, pdf_bytes: bytes) -> PdfContent:
+        """Build PdfContent for a directly-linked PDF.
+
+        The title comes from the PDF's own metadata when present, falling back
+        to the URL filename (Gemini summarizes from the bytes either way).
+        """
+        title = ""
+        try:
+            with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+                title = ((doc.metadata or {}).get("title") or "").strip()
+        except Exception as e:
+            logger.debug("Failed to read PDF metadata", url=url, error=str(e))
+
+        if not title:
+            title = unquote(urlparse(url).path.rsplit("/", 1)[-1]) or url
+
+        logger.info("PDF fetched", url=url, title=title, pdf_size=len(pdf_bytes))
+        return PdfContent(url=url, pdf_url=url, title=title, pdf_bytes=pdf_bytes)
 
     def _extract_content(self, url: str, html: str) -> Article | None:
         """Extract article content from HTML.
@@ -192,14 +217,14 @@ class ArticleFetcher:
             logger.debug("Readability extraction failed", error=str(e))
             return "", fallback_title
 
-    async def fetch_arxiv(self, url: str) -> ArxivContent:
+    async def fetch_arxiv(self, url: str) -> PdfContent:
         """Fetch an arXiv paper as PDF.
 
         Args:
             url: The arXiv abstract or PDF URL.
 
         Returns:
-            An ArxivContent object if successful.
+            A PdfContent object if successful.
 
         Raises:
             FetchError: If the paper cannot be fetched.
@@ -217,16 +242,14 @@ class ArticleFetcher:
 
             if arxiv_id:
                 abs_url = f"https://arxiv.org/abs/{arxiv_id}"
-                abs_response = await self._client.get(abs_url)
-                abs_response.raise_for_status()
+                abs_response = await self._get(abs_url)
                 metadata = trafilatura.extract_metadata(abs_response.text)
                 title = metadata.title if metadata and metadata.title else f"arXiv:{arxiv_id}"
             else:
                 title = "arXiv Paper"
 
             # Fetch the PDF
-            pdf_response = await self._client.get(pdf_url)
-            pdf_response.raise_for_status()
+            pdf_response = await self._get(pdf_url)
 
             if "application/pdf" not in pdf_response.headers.get("content-type", ""):
                 logger.warning("Response is not a PDF", url=pdf_url)
@@ -241,7 +264,7 @@ class ArticleFetcher:
                 pdf_size=len(pdf_bytes),
             )
 
-            return ArxivContent(
+            return PdfContent(
                 url=url,
                 pdf_url=pdf_url,
                 title=title,
@@ -250,15 +273,6 @@ class ArticleFetcher:
 
         except FetchError:
             raise
-        except httpx.HTTPStatusError as e:
-            logger.warning("HTTP error fetching arXiv", url=url, status=e.response.status_code)
-            raise FetchError(f"HTTP {e.response.status_code}") from e
-        except httpx.TimeoutException as e:
-            logger.warning("Timeout fetching arXiv", url=url)
-            raise FetchError("timeout") from e
-        except httpx.RequestError as e:
-            logger.warning("Request error fetching arXiv", url=url, error=str(e))
-            raise FetchError(f"request error: {e}") from e
         except Exception as e:
             logger.error("Failed to fetch arXiv paper", url=url, error=str(e))
             raise FetchError(str(e)) from e
