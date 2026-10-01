@@ -43,11 +43,21 @@ resource "google_storage_bucket" "images" {
   depends_on = [google_project_service.apis]
 }
 
-# Make bucket publicly readable
+# Make bucket objects publicly readable (legacyObjectReader = get only, no listing;
+# signed URLs were rejected because their 7-day max would break links in old emails)
 resource "google_storage_bucket_iam_member" "public_read" {
   bucket = google_storage_bucket.images.name
-  role   = "roles/storage.objectViewer"
+  role   = "roles/storage.legacyObjectReader"
   member = "allUsers"
+}
+
+# Log who reads secrets (e.g. Gmail password, Todoist token)
+resource "google_project_iam_audit_config" "secretmanager" {
+  project = var.project_id
+  service = "secretmanager.googleapis.com"
+  audit_log_config {
+    log_type = "DATA_READ"
+  }
 }
 
 # Cloud Run service
