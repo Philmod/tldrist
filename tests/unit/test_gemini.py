@@ -98,3 +98,17 @@ class TestTruncatedResponses:
         with patch.object(client, "_get_client", return_value=genai_client):
             with pytest.raises(RuntimeError, match="truncated"):
                 await client.generate_content("prompt")
+
+
+def test_client_retries_rate_limited_requests(client: GeminiClient) -> None:
+    """The genai client must be built with retries so a transient 429
+    (RESOURCE_EXHAUSTED) doesn't fail the digest or drop the podcast."""
+    with patch("tldrist.clients.gemini.genai.Client") as genai_client_cls:
+        client._get_client()
+
+    http_options = genai_client_cls.call_args.kwargs["http_options"]
+    retry = http_options.retry_options
+    assert retry is not None
+    assert retry.attempts > 1
+    # None means the SDK's default status codes, which include 429.
+    assert retry.http_status_codes is None or 429 in retry.http_status_codes

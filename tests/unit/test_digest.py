@@ -1,11 +1,9 @@
 """Unit tests for DigestService failure footnotes."""
 
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from tldrist.clients.gemini import GeminiClient
 from tldrist.models import FailedArticle
 from tldrist.services.digest import DigestService
 from tldrist.services.summarizer import ProcessedArticle
@@ -16,9 +14,7 @@ class TestDigestFailuresFootnote:
 
     @pytest.fixture
     def service(self) -> DigestService:
-        gemini = MagicMock(spec=GeminiClient)
-        gemini.generate_digest_intro = AsyncMock(return_value="Intro text.")
-        return DigestService(gemini)
+        return DigestService()
 
     def test_failures_footnote_renders_correctly(self, service: DigestService) -> None:
         """Failures footnote should list each URL and its error reason."""
@@ -48,7 +44,7 @@ class TestDigestFailuresFootnote:
             FailedArticle(url="https://example.com/broken", reason="HTTP 403"),
         ]
 
-        subject, html = await service.compose_digest([], failed_articles=failed)
+        subject, html = await service.compose_digest([], intro="", failed_articles=failed)
 
         assert "tl;drist reading digest" in subject
         assert "No articles were found" in html
@@ -71,7 +67,9 @@ class TestDigestFailuresFootnote:
             FailedArticle(url="https://example.com/bad", reason="timeout"),
         ]
 
-        subject, html = await service.compose_digest(articles, failed_articles=failed)
+        subject, html = await service.compose_digest(
+            articles, intro="Intro text.", failed_articles=failed
+        )
 
         assert "Good Article" in html
         assert "A good summary." in html

@@ -66,29 +66,18 @@ class TestDigestService:
     """Tests for DigestService."""
 
     @pytest.fixture
-    def mock_gemini(self) -> MagicMock:
-        """Create a mock Gemini client."""
-        client = MagicMock(spec=GeminiClient)
-        client.generate_digest_intro = AsyncMock(
-            return_value="This week's digest covers interesting topics."
-        )
-        return client
-
-    @pytest.fixture
-    def service(self, mock_gemini: MagicMock) -> DigestService:
-        """Create a service with mock client."""
-        return DigestService(mock_gemini)
+    def service(self) -> DigestService:
+        """Create a digest service."""
+        return DigestService()
 
     async def test_compose_digest_empty(self, service: DigestService) -> None:
         """Should handle empty article list."""
-        subject, html = await service.compose_digest([])
+        subject, html = await service.compose_digest([], intro="")
 
         assert "tl;drist reading digest" in subject
         assert "No articles were found" in html
 
-    async def test_compose_digest_with_articles(
-        self, service: DigestService, mock_gemini: MagicMock
-    ) -> None:
+    async def test_compose_digest_with_articles(self, service: DigestService) -> None:
         """Should compose digest with articles."""
         articles = [
             ProcessedArticle(
@@ -107,18 +96,18 @@ class TestDigestService:
             ),
         ]
 
-        subject, html = await service.compose_digest(articles)
+        subject, html = await service.compose_digest(
+            articles, intro="This week's digest covers interesting topics."
+        )
 
         assert "tl;drist reading digest" in subject
         assert "Article One" in html
         assert "Article Two" in html
         assert "Summary of article one." in html
         assert "https://example.com/1" in html
-        mock_gemini.generate_digest_intro.assert_called_once()
+        assert "This week&#x27;s digest covers interesting topics." in html
 
-    async def test_compose_digest_with_web_page_url(
-        self, service: DigestService, mock_gemini: MagicMock
-    ) -> None:
+    async def test_compose_digest_with_web_page_url(self, service: DigestService) -> None:
         """Should include web page link in email when URL provided."""
         articles = [
             ProcessedArticle(
@@ -131,7 +120,7 @@ class TestDigestService:
         ]
 
         subject, html = await service.compose_digest(
-            articles, web_page_url="https://storage.example.com/digest.html"
+            articles, intro="Intro.", web_page_url="https://storage.example.com/digest.html"
         )
 
         assert "View this digest in your browser" in html

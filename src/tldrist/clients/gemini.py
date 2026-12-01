@@ -8,6 +8,8 @@ from google.genai.types import (
     FinishReason,
     GenerateContentConfig,
     GenerateContentResponse,
+    HttpOptions,
+    HttpRetryOptions,
     Part,
     ThinkingConfig,
     ThinkingLevel,
@@ -140,8 +142,14 @@ class GeminiClient:
     def _get_client(self) -> genai.Client:
         """Get the Gemini client, creating it on first use."""
         if self._client is None:
+            # Retry transient errors (429 RESOURCE_EXHAUSTED, 5xx) with the SDK's
+            # default exponential backoff; without this a single 429 drops the
+            # podcast or fails the whole digest.
             self._client = genai.Client(
-                vertexai=True, project=self._project_id, location=self._region
+                vertexai=True,
+                project=self._project_id,
+                location=self._region,
+                http_options=HttpOptions(retry_options=HttpRetryOptions(attempts=5)),
             )
             logger.info(
                 "Gemini client initialized", project=self._project_id, location=self._region
