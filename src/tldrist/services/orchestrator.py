@@ -66,7 +66,7 @@ class Orchestrator:
         self._podcast_enabled = podcast_enabled
 
         self._summarizer = SummarizerService(gemini_client)
-        self._digest = DigestService(gemini_client, image_storage)
+        self._digest = DigestService(image_storage)
         self._podcast = PodcastService(gemini_client) if podcast_enabled else None
 
     async def run(
@@ -206,17 +206,17 @@ class Orchestrator:
                 logger.error("Failed to generate podcast", error=str(e))
                 # Continue without podcast - don't fail the whole digest
 
+        # Generate the intro once; it's shared by the web page and the email
+        summaries = [
+            ArticleSummary(url=a.url, title=a.title, summary=a.summary)
+            for a in processed_articles
+        ]
+        intro = await self._gemini.generate_digest_intro(summaries)
+
         # Generate and upload web page version of the digest
         web_page_url = None
         if self._storage and processed_articles:
             try:
-                # Generate intro for the web page
-                summaries = [
-                    ArticleSummary(url=a.url, title=a.title, summary=a.summary)
-                    for a in processed_articles
-                ]
-                intro = await self._gemini.generate_digest_intro(summaries)
-
                 # Render the web-friendly HTML
                 web_html = self._digest.render_web_html(intro, processed_articles, podcast_url)
 
@@ -230,7 +230,7 @@ class Orchestrator:
 
         # Compose and send digest
         subject, html = await self._digest.compose_digest(
-            processed_articles, podcast_url, web_page_url, failed_articles
+            processed_articles, intro, podcast_url, web_page_url, failed_articles
         )
 
         tasks_updated = 0

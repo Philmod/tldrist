@@ -3,7 +3,6 @@
 import html
 from datetime import UTC, datetime
 
-from tldrist.clients.gemini import ArticleSummary, GeminiClient
 from tldrist.clients.storage import ImageStorage
 from tldrist.models import FailedArticle
 from tldrist.services.summarizer import ProcessedArticle
@@ -15,15 +14,13 @@ logger = get_logger(__name__)
 class DigestService:
     """Service for composing the weekly digest email."""
 
-    def __init__(
-        self, gemini_client: GeminiClient, image_storage: ImageStorage | None = None
-    ) -> None:
-        self._gemini = gemini_client
+    def __init__(self, image_storage: ImageStorage | None = None) -> None:
         self._image_storage = image_storage
 
     async def compose_digest(
         self,
         articles: list[ProcessedArticle],
+        intro: str,
         podcast_url: str | None = None,
         web_page_url: str | None = None,
         failed_articles: list[FailedArticle] | None = None,
@@ -32,6 +29,7 @@ class DigestService:
 
         Args:
             articles: List of processed articles to include.
+            intro: The digest introduction text.
             podcast_url: Optional URL to the podcast audio file.
             web_page_url: Optional URL to the web page version of the digest.
             failed_articles: Optional list of articles that failed to fetch.
@@ -56,12 +54,6 @@ class DigestService:
             logger.info("Digest composed (empty)", subject=subject)
             return subject, digest_html
 
-        summaries = [
-            ArticleSummary(url=a.url, title=a.title, summary=a.summary)
-            for a in articles
-        ]
-
-        intro = await self._gemini.generate_digest_intro(summaries)
         digest_html = self._render_html(
             intro, articles, podcast_url, web_page_url, failed_articles
         )

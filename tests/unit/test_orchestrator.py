@@ -32,10 +32,12 @@ def orchestrator() -> Orchestrator:
     todoist.get_tasks = AsyncMock(return_value=[])
     todoist.get_comments = AsyncMock(return_value=[])
     todoist.add_comment = AsyncMock()
+    gemini = MagicMock()
+    gemini.generate_digest_intro = AsyncMock(return_value="Intro.")
     return Orchestrator(
         todoist_client=todoist,
         article_fetcher=MagicMock(),
-        gemini_client=MagicMock(),
+        gemini_client=gemini,
         gmail_client=MagicMock(),
         recipient_email="test@example.com",
         todoist_project_id="project-1",
@@ -339,3 +341,28 @@ class TestOrchestratorPdfRouting:
         assert isinstance(result, ProcessedArticle)
         orchestrator._summarizer.summarize_pdf.assert_awaited_once_with("1", pdf)
         orchestrator._summarizer.summarize.assert_not_called()
+
+
+class TestOrchestratorDigestIntro:
+    """The digest intro is generated once and shared by the web page and email."""
+
+    async def test_intro_generated_once_and_reused(self, orchestrator: Orchestrator) -> None:
+        tasks = [_make_task("1", "https://example.com/a")]
+        orchestrator._todoist.get_tasks = AsyncMock(return_value=tasks)
+        orchestrator._fetcher.fetch = AsyncMock(
+            return_value=MagicMock(url="https://example.com/a")
+        )
+        orchestrator._summarizer.summarize = AsyncMock(
+            side_effect=lambda tid, art: _make_processed(tid, art.url)
+        )
+        orchestrator._gemini.generate_digest_intro = AsyncMock(return_value="Shared intro.")
+        orchestrator._storage = MagicMock()
+        orchestrator._storage.upload_html.return_value = "https://storage.example.com/d.html"
+        orchestrator._digest.render_web_html = MagicMock(return_value="<web>")
+        orchestrator._write_dry_run_html = MagicMock()
+
+        with patch("builtins.print"):
+            await orchestrator.run(dry_run=True)
+
+        orchestrator._gemini.generate_digest_intro.assert_awaited_once()
+        assert orchestrator._digest.render_web_html.call_args.args[0] == "Shared intro."
